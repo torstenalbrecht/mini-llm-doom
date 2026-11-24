@@ -1,0 +1,175 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>mini·llm doom</title>
+<link rel="stylesheet" href="/static/style.css">
+<link rel="stylesheet" href="/static/doom.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand">mini<span>·</span>llm <span class="doomtag">doom</span></div>
+  <div class="model-badge" id="badge">…</div>
+</header>
+
+<main class="grid">
+  <!-- ======================= Steuerung ======================= -->
+  <section class="panel controls">
+    <div class="ctl">
+      <span class="lbl">Spiel</span>
+      <div class="seg" id="game-seg">
+        <label><input type="radio" name="game" value="doom"> Doom</label>
+        <label><input type="radio" name="game" value="doom2"> Doom II</label>
+      </div>
+      <select id="map" title="Karte"></select>
+      <select id="skill" title="Schwierigkeit">
+        <option value="1">1 · I'm too young to die</option>
+        <option value="2">2 · Hey, not too rough</option>
+        <option value="3">3 · Hurt me plenty</option>
+        <option value="4">4 · Ultra-Violence</option>
+        <option value="5">5 · Nightmare!</option>
+      </select>
+    </div>
+    <div class="ctl">
+      <button class="btn primary big" id="play">▶ Start</button>
+      <label class="switch"><input type="checkbox" id="learning" checked><span></span> Lernen</label>
+      <div class="seg" id="speed-seg">
+        <label><input type="radio" name="speed" value="1x"> 1×</label>
+        <label><input type="radio" name="speed" value="4x"> 4×</label>
+        <label><input type="radio" name="speed" value="max"> Max</label>
+      </div>
+    </div>
+    <div class="ctl">
+      <input type="text" id="save-name" placeholder="Name des Spielstands" style="width:170px">
+      <button class="btn" id="save">💾 Speichern</button>
+      <select id="ckpts" style="width:190px"></select>
+      <button class="btn" id="load">Laden</button>
+      <button class="x" id="del" title="Spielstand löschen">✕</button>
+      <button class="btn danger" id="reset-open">↺ Anfangszustand</button>
+    </div>
+    <div class="toast" id="toast"></div>
+  </section>
+
+  <div class="doom-grid">
+    <!-- ======================= Spiel ======================= -->
+    <div class="grid" style="align-content:start">
+      <section class="panel">
+        <div class="row" style="justify-content:space-between">
+          <h2>Spiel <span class="muted mono small" id="game-info"></span></h2>
+          <label class="row small"><input type="checkbox" id="overlay" checked> Blick des Modells einblenden</label>
+        </div>
+        <div class="screen">
+          <canvas id="screen" width="640" height="480"></canvas>
+          <canvas id="overlay-c" width="8" height="6"></canvas>
+          <div class="screen-msg" id="screen-msg">Drücke ▶ Start</div>
+          <div class="action-tag" id="action-tag"></div>
+          <div class="reward-pops" id="pops"></div>
+        </div>
+        <div class="hud">
+          <div><span>Gesundheit</span><b id="h-health">–</b></div>
+          <div><span>Rüstung</span><b id="h-armor">–</b></div>
+          <div><span>Munition</span><b id="h-ammo">–</b></div>
+          <div><span>Gegner</span><b id="h-kills">–</b></div>
+          <div><span>Erkundet</span><b id="h-cells">–</b></div>
+          <div><span>Belohnung (Episode)</span><b id="h-ret">–</b></div>
+        </div>
+      </section>
+
+      <section class="panel">
+        <h2>Was das Modell sieht</h2>
+        <p class="hint">Das Spielbild wird auf 64 × 48 Pixel verkleinert und in 48 Kacheln (8 × 8) zerlegt. Jede Kachel ist ein Token,
+          so wie ein Buchstabe beim Text-Modell. Dazu kommt ein Bewegungsbild (Unterschied zum letzten Bild) und ein Zustands-Token
+          mit Gesundheit, Munition und letzter Aktion.</p>
+        <div class="views">
+          <figure><canvas id="view" width="64" height="48"></canvas><figcaption>Farbbild (64 × 48)</figcaption></figure>
+          <figure><canvas id="motion" width="64" height="48"></canvas><figcaption>Bewegung</figcaption></figure>
+          <figure><canvas id="attnview" width="8" height="6"></canvas><figcaption>Aufmerksamkeit (Ø alle Layer)</figcaption></figure>
+        </div>
+      </section>
+    </div>
+
+    <!-- ======================= Gehirn ======================= -->
+    <div class="grid" style="align-content:start">
+      <section class="panel">
+        <div class="row" style="justify-content:space-between">
+          <h2>Entscheidung</h2>
+          <span class="small mono muted">Schritt <b id="stepno">0</b></span>
+        </div>
+        <p class="hint">Wahrscheinlichkeit jeder Aktion. Bernstein = tatsächlich gewählt (gezogen, nicht immer die wahrscheinlichste, damit das Modell Neues ausprobiert).</p>
+        <div class="bars" id="bars"></div>
+        <div class="stats" style="margin-top:12px">
+          <div class="stat"><div class="k">Erwartung (Value)</div><div class="v" id="s-value">–</div></div>
+          <div class="stat"><div class="k">Belohnung jetzt</div><div class="v" id="s-reward">–</div></div>
+          <div class="stat"><div class="k">Unsicherheit</div><div class="v" id="s-entropy">–</div></div>
+          <div class="stat"><div class="k">Zustands-Token</div><div class="v" id="s-statetok">–</div></div>
+        </div>
+        <canvas class="spark" id="spark"></canvas>
+        <div class="row small muted"><span><i class="lg" style="background:var(--accent-2)"></i>Erwartung</span><span><i class="lg" style="background:var(--good)"></i>Belohnung</span><span>letzte 300 Schritte</span></div>
+      </section>
+
+      <section class="panel">
+        <h2>Aufmerksamkeit je Layer und Head</h2>
+        <p class="hint">Worauf der Entscheider (CLS-Token) in jedem Head schaut. Jedes Kästchen-Raster entspricht dem Bild (8 × 6 Kacheln). Heads spezialisieren sich mit der Zeit, zum Beispiel auf Gegner, Wände oder den Boden.</p>
+        <div class="heads-grid" id="heads"></div>
+      </section>
+
+      <section class="panel">
+        <div class="row" style="justify-content:space-between">
+          <h2>Lernen</h2>
+          <span class="small mono muted" id="learn-state"></span>
+        </div>
+        <div class="stats">
+          <div class="stat"><div class="k">Schritte</div><div class="v" id="l-steps">0</div></div>
+          <div class="stat"><div class="k">Episoden</div><div class="v" id="l-eps">0</div></div>
+          <div class="stat"><div class="k">Updates</div><div class="v" id="l-upd">0</div></div>
+          <div class="stat"><div class="k">Bester Lauf</div><div class="v" id="l-best">–</div></div>
+        </div>
+        <h3 class="sub">Belohnung pro Episode</h3>
+        <canvas class="chart" id="ep-chart"></canvas>
+        <div class="row small muted"><span><i class="lg" style="background:var(--muted)"></i>einzelne Episode</span><span><i class="lg" style="background:var(--accent)"></i>gleitender Schnitt (20)</span></div>
+        <h3 class="sub">PPO-Update</h3>
+        <canvas class="chart small-chart" id="upd-chart"></canvas>
+        <div class="row small muted">
+          <span><i class="lg" style="background:var(--accent-2)"></i>Value-Fehler</span>
+          <span><i class="lg" style="background:var(--accent)"></i>Entropie (Neugier)</span>
+          <span><i class="lg" style="background:var(--good)"></i>erklärte Varianz</span>
+        </div>
+        <p class="hint" style="margin-top:8px">Nach je 256 Schritten lernt das Modell: Aktionen, die besser liefen als erwartet, werden wahrscheinlicher.
+          Sinkt die Entropie, wird das Modell entschlossener. Steigt die erklärte Varianz, kann es Situationen besser einschätzen.</p>
+      </section>
+
+      <section class="panel">
+        <h2>Letzte Episoden</h2>
+        <table class="eps"><thead><tr><th>#</th><th>Karte</th><th>Ende</th><th>Schritte</th><th>Gegner</th><th>Erkundet</th><th>Belohnung</th></tr></thead>
+          <tbody id="eps"></tbody></table>
+      </section>
+    </div>
+  </div>
+</main>
+
+<!-- Dialog: Zurücksetzen -->
+<dialog id="reset-dlg">
+  <form method="dialog" class="grid">
+    <h2 style="margin:0">Auf Anfangszustand zurücksetzen?</h2>
+    <p class="hint" style="margin:0">Alles Gelernte geht verloren (außer in gespeicherten Spielständen). Das Modell startet mit denselben Zufallsgewichten wie beim allerersten Start.</p>
+    <fieldset>
+      <legend>Architektur (optional ändern)</legend>
+      <div class="cfg">
+        <label class="f">Layer <input type="number" id="r-layer" min="1" max="24"></label>
+        <label class="f">Heads <input type="number" id="r-head" min="1" max="16"></label>
+        <label class="f">Breite <input type="number" id="r-embd" min="16" max="1024" step="16"></label>
+      </div>
+      <label class="row small" style="margin-top:8px"><input type="checkbox" id="r-large"> Größer als 5 MB erlauben</label>
+    </fieldset>
+    <div class="err" id="r-err"></div>
+    <div class="row" style="justify-content:flex-end">
+      <button class="btn" value="cancel">Abbrechen</button>
+      <button class="btn danger" id="reset-go" value="default">Zurücksetzen</button>
+    </div>
+  </form>
+</dialog>
+
+<script src="/static/doom.js"></script>
+</body>
+</html>

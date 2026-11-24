@@ -1,0 +1,4 @@
+_vizdoom/
+_vizdoom.ini
+__pycache__/
+wads/*.WAD

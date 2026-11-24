@@ -1,0 +1,10 @@
+Hier optional die Original-WADs ablegen (aus deiner Doom-/Doom-II-Kopie,
+z. B. Steam/GOG: Verzeichnis "base" bzw. Spielordner):
+
+  doom.wad    → wird für "Doom" verwendet  (Karten E1M1 … E4M9)
+  doom2.wad   → wird für "Doom II" verwendet (Karten MAP01 … MAP32)
+
+Fehlt eine Datei, nutzt mini·llm doom automatisch Freedoom (freie, gemeinfreie
+Ersatz-Spieldaten, die mit ViZDoom mitgeliefert werden). Die Karten heißen
+gleich, sehen aber anders aus. Die Shareware-Version (doom1.wad) wird ebenfalls erkannt,
+enthält aber nur Episode 1 (E1M1 … E1M9).
