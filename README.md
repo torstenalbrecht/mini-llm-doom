@@ -1,27 +1,29 @@
+**English** · [Deutsch](README.de.md)
+
 # mini·llm doom
 
-Eine Variante der mini·llm, die **Doom und Doom II spielt und dabei lernt**.
-Gleiche Transformer-Bauweise wie das Text-Modell, aber die Tokens sind keine
-Buchstaben, sondern Bildausschnitte des Spiels.
+A variant of the mini·llm that **plays Doom and Doom II and learns while doing so**.
+Same transformer design as the text model, but the tokens aren't
+letters, they are patches of the game image.
 
 ```
-Spielbild 320×240 ─► 64×48 + Bewegungsbild ─► 48 Kacheln (8×8) = 48 Tokens
-                                                  + Zustands-Token (Gesundheit, Munition, letzte Aktion)
-                                                  + CLS-Token (der "Entscheider")
-          ─► 3 Transformer-Layer (4 Heads, Breite 128)
-          ─► Wahrscheinlichkeiten für 11 Aktionen  +  Erwartung (wie gut ist die Lage?)
+Game frame 320×240 ─► 64×48 + motion image ─► 48 tiles (8×8) = 48 tokens
+                                                 + state token (health, ammo, last action)
+                                                 + CLS token (the "decider")
+          ─► 3 transformer layers (4 heads, width 128)
+          ─► probabilities for 11 actions  +  value (how good is the situation?)
 ```
 
-Grundversion: **638.092 Parameter, 2,55 MB**.
+Base version: **638,092 parameters, 2.55 MB**.
 
-## Start
+## Running
 
 ```bash
-docker compose up -d --build      # oder: podman compose up -d --build
+docker compose up -d --build      # or: podman compose up -d --build
 # → http://localhost:8000
 ```
 
-Lokal ohne Container:
+Locally without a container:
 
 ```bash
 pip install torch --index-url https://download.pytorch.org/whl/cpu
@@ -29,90 +31,90 @@ pip install -r requirements.txt
 cd backend && uvicorn app:app --port 8000
 ```
 
-### Doom oder Freedoom?
+### Doom or Freedoom?
 
-ViZDoom bringt **Freedoom 1 und 2** mit (freie Ersatz-Spieldaten mit denselben
-Kartennamen). Wer Doom/Doom II besitzt, legt `doom.wad` bzw. `doom2.wad` in den
-Ordner `wads/`. Dann werden automatisch die Originale verwendet. Oben im
-Dashboard steht, welche Datei gerade läuft.
+ViZDoom ships **Freedoom 1 and 2** (free replacement game data with the same
+map names). If you own Doom/Doom II, put `doom.wad` or `doom2.wad` into the
+`wads/` folder and the originals are used automatically. The top of the
+dashboard shows which file is currently running.
 
-## Das Dashboard
+## The dashboard
 
-**Steuerung (oben)**
-- **Spiel:** Doom (E1M1 … E4M9) oder Doom II (MAP01 … MAP32), Karte, Schwierigkeit
+**Controls (top)**
+- **Game:** Doom (E1M1 … E4M9) or Doom II (MAP01 … MAP32), map, difficulty
 - **▶ Start / ⏸ Pause**
-- **Lernen an/aus:** Aus = das Modell spielt nur mit seinem aktuellen Stand und
-  verändert sich nicht (gut zum Vorführen eines gespeicherten Stands).
-- **Tempo:** 1× (Echtzeit), 4× oder Max (so schnell die CPU kann, ~100 Entscheidungen/s
-  auf 2 Kernen ≈ 11× Echtzeit). Bei Max wird das Bild auf 25 fps gedrosselt.
-- **💾 Speichern:** sichert Modell, Optimizer-Zustand und Lernverlauf unter einem Namen
-- **Laden / ✕:** gespeicherten Stand laden oder löschen
-- **↺ Anfangszustand:** setzt alles auf das untrainierte Modell zurück (immer dieselben
-  Startgewichte, Seed 1234). Optional mit anderer Architektur, auch über 5 MB.
+- **Learning on/off:** off = the model only plays with its current state and
+  doesn't change (good for demoing a saved state).
+- **Speed:** 1× (real time), 4× or Max (as fast as the CPU allows, ~100 decisions/s
+  on 2 cores ≈ 11× real time). At Max the image is throttled to 25 fps.
+- **💾 Save:** saves model, optimizer state and learning history under a name
+- **Load / ✕:** load or delete a saved state
+- **↺ Initial state:** resets everything to the untrained model (always the same
+  starting weights, seed 1234). Optionally with a different architecture, also above 5 MB.
 
-**Spiel (links)**
-- Live-Bild mit gewählter Aktion und Belohnungs-Ereignissen
-- **Blick des Modells:** Bernstein-Overlay zeigt, welche Bildbereiche mehr
-  Aufmerksamkeit bekommen
-- Was das Modell wirklich sieht: 64×48-Bild, Bewegungsbild, Aufmerksamkeitskarte
+**Game (left)**
+- Live image with the chosen action and reward events
+- **The model's gaze:** an amber overlay shows which image areas get more
+  attention
+- What the model really sees: 64×48 image, motion image, attention map
 
-**Gehirn (rechts)**
-- **Entscheidung:** Wahrscheinlichkeit jeder Aktion, Erwartung (Value), Unsicherheit
-- **Aufmerksamkeit je Layer und Head:** 12 kleine Karten, in denen man sieht,
-  wie sich Heads mit der Zeit spezialisieren
-- **Lernen:** Belohnung pro Episode (mit gleitendem Schnitt), PPO-Kennzahlen
-- **Letzte Episoden:** Ende (tot / Zeit / Level geschafft), Gegner, Erkundung
+**Brain (right)**
+- **Decision:** probability of each action, expectation (value), uncertainty
+- **Attention per layer and head:** 12 small maps where you can see
+  how heads specialise over time
+- **Learning:** reward per episode (with moving average), PPO metrics
+- **Recent episodes:** ending (dead / time / level completed), enemies, exploration
 
-## Wie es lernt
+## How it learns
 
-Reinforcement Learning mit **PPO** (Proximal Policy Optimization):
-nach je 256 Spielschritten wird geschaut, welche Aktionen *besser liefen als
-erwartet*. Diese werden wahrscheinlicher, die anderen unwahrscheinlicher, in kleinen,
-begrenzten Schritten.
+Reinforcement learning with **PPO** (Proximal Policy Optimization):
+after every 256 game steps it checks which actions went *better than
+expected*. Those become more likely and the others less likely, in small,
+bounded steps.
 
-Belohnungen (in `backend/doomenv.py` → `REWARDS` anpassbar):
+Rewards (adjustable in `backend/doomenv.py` → `REWARDS`):
 
-| Ereignis | Belohnung |
+| Event | Reward |
 |---|---|
-| Gegner besiegt | +1,0 |
-| Schaden am Gegner | +0,01 je Punkt |
-| neues Kartenfeld erkundet | +0,04 |
-| Gegenstand / Geheimraum | +0,1 / +0,5 |
-| Level geschafft | +5,0 |
-| eigener Schaden | −0,01 je Punkt |
-| Tod | −1,0 |
-| jeder Schritt | −0,001 |
+| Enemy killed | +1.0 |
+| Damage dealt to an enemy | +0.01 per point |
+| New map cell explored | +0.04 |
+| Item / secret | +0.1 / +0.5 |
+| Level completed | +5.0 |
+| Damage taken | −0.01 per point |
+| Death | −1.0 |
+| Every step | −0.001 |
 
-Eine Episode endet bei Tod, Levelende oder nach 2 Minuten Spielzeit.
+An episode ends on death, level end or after 2 minutes of game time.
 
-## Realistische Erwartungen
+## Realistic expectations
 
-Das Modell startet bei null: Es weiß nicht, was eine Wand, ein Gegner oder eine
-Tür ist. Erwartbarer Verlauf auf einer CPU:
+The model starts from zero: it doesn't know what a wall, an enemy or a
+door is. Expected progress on a CPU:
 
-1. **Erste Minuten:** zappelt zufällig, dreht sich, läuft gegen Wände.
-2. **Nach ~15–60 Minuten:** bevorzugt Vorwärtsbewegung, erkundet mehr, schießt
-   häufiger in Richtung Gegner.
-3. **Nach Stunden:** stabileres Erkunden und Kämpfen auf der trainierten Karte.
+1. **First minutes:** twitches randomly, spins, runs into walls.
+2. **After ~15–60 minutes:** prefers moving forward, explores more, shoots
+   towards enemies more often.
+3. **After hours:** more stable exploring and fighting on the trained map.
 
-Ein komplettes Level zu schaffen (Türen, Schalter, Schlüssel) ist für ein Modell
-ohne Gedächtnis sehr schwer und eher die Ausnahme. Tipps:
-- Auf **einer** Karte trainieren und Zwischenstände speichern
-- Schwierigkeit 1–2 wählen, damit es nicht ständig stirbt
-- Mehr CPU-Kerne über `TORCH_THREADS`
+Completing a whole level (doors, switches, keys) is very hard for a model
+without memory and rather the exception. Tips:
+- Train on **one** map and save checkpoints
+- Choose difficulty 1–2 so it doesn't die all the time
+- More CPU cores via `TORCH_THREADS`
 
-## Dateien
+## Files
 
 ```
 backend/
-  doomenv.py  ViZDoom-Umgebung: WAD-Erkennung, Aktionen, Belohnungen, Bildaufbereitung
-  model.py    DoomGPT – Transformer auf Bild-Tokens, mit Attention-Trace
-  agent.py    Spiel- und Lernschleife (PPO), Speichern/Laden/Zurücksetzen
-  app.py      FastAPI: REST-Steuerung + WebSocket-Livestream (/ws)
-frontend/     Dashboard (reines HTML/JS)
-checkpoints/  gespeicherte Spielstände
+  doomenv.py  ViZDoom environment: WAD detection, actions, rewards, image preprocessing
+  model.py    DoomGPT – transformer on image tokens, with attention trace
+  agent.py    play and learning loop (PPO), save/load/reset
+  app.py      FastAPI: REST controls + WebSocket live stream (/ws)
+frontend/     dashboard (plain HTML/JS)
+checkpoints/  saved states
 wads/         optional: doom.wad, doom2.wad
 ```
 
-Hinweis: Das Dashboard hat keine Anmeldung. Öffentlich erreichbar nur hinter
-einem Login (z. B. Keycloak über einen Reverse Proxy).
+Note: the dashboard has no login. Only make it publicly reachable behind
+a login (e.g. Keycloak via a reverse proxy).
