@@ -1,11 +1,11 @@
 """
-Spiel- und Lernschleife (läuft in einem eigenen Thread).
+Play and learning loop (runs in a thread of its own).
 
-Ablauf pro Schritt:
-  Bild → DoomGPT → Wahrscheinlichkeiten → Aktion ziehen → Doom → Belohnung
-Nach je ROLLOUT Schritten lernt das Modell per PPO (Proximal Policy Optimization):
-Aktionen, die besser liefen als erwartet, werden wahrscheinlicher, schlechtere
-unwahrscheinlicher – in kleinen, „geclippten“ Schritten, damit nichts kippt.
+Sequence per step:
+  image → DoomGPT → probabilities → draw an action → Doom → reward
+After every ROLLOUT steps the model learns by PPO (Proximal Policy Optimization):
+actions that went better than expected become more likely, worse ones
+less likely – in small, "clipped" steps so that nothing gets out of balance.
 """
 from __future__ import annotations
 
@@ -25,11 +25,11 @@ from PIL import Image
 from doomenv import DoomEnv, ACTIONS, GAMES, REWARDS
 from model import DoomGPT, DoomConfig, estimate_bytes, MAX_MODEL_BYTES
 
-SEED = 1234                       # fester Startwert → "Anfangszustand" ist reproduzierbar
+SEED = 1234                       # fixed start value → the "initial state" is reproducible
 HP = dict(rollout=256, epochs=4, minibatch=64, gamma=0.99, lam=0.95, clip=0.2,
           vf_coef=0.5, ent_coef=0.01, lr=2.5e-4, max_grad=0.5)
-SPEEDS = {"1x": 4 / 35, "4x": 1 / 35, "max": 0.0}   # Sekunden pro Schritt
-FRAME_FPS = 25                    # max. Bildrate zum Browser
+SPEEDS = {"1x": 4 / 35, "4x": 1 / 35, "max": 0.0}   # seconds per step
+FRAME_FPS = 25                    # max. frame rate to the browser
 
 
 def _b64(img: Image.Image, fmt="JPEG", **kw) -> str:
@@ -43,8 +43,8 @@ class Agent:
         self.ckpt_dir, self.emit = ckpt_dir, emit
         os.makedirs(ckpt_dir, exist_ok=True)
         self.cmds: queue.Queue = queue.Queue()
-        self.running = False      # spielt gerade
-        self.learning = True      # PPO-Updates an/aus
+        self.running = False      # is playing right now
+        self.learning = True      # PPO updates on/off
         self.speed = "max"
         self.env = DoomEnv(game, map_name or GAMES[game]["maps"][0])
         self._new_model(DoomConfig())
@@ -53,7 +53,7 @@ class Agent:
         self.thread.start()
 
     # ------------------------------------------------------------------ #
-    # Modell / Zustand
+    # Model / state
     # ------------------------------------------------------------------ #
     def _new_model(self, cfg: DoomConfig):
         torch.manual_seed(SEED)
@@ -94,7 +94,7 @@ class Agent:
         return out
 
     # ------------------------------------------------------------------ #
-    # Befehle (werden im Spiel-Thread ausgeführt → keine Race-Conditions)
+    # Commands (run in the game thread → no race conditions)
     # ------------------------------------------------------------------ #
     def command(self, cmd, timeout=30, **kw):
         done = threading.Event()
@@ -154,7 +154,7 @@ class Agent:
         self.env.close()
 
     # ------------------------------------------------------------------ #
-    # Hauptschleife
+    # Main loop
     # ------------------------------------------------------------------ #
     def _loop(self):
         torch.set_num_threads(max(1, int(os.getenv("TORCH_THREADS", os.cpu_count() or 2))))
@@ -174,7 +174,7 @@ class Agent:
                 continue
 
             t0 = time.time()
-            # ---- Entscheiden ------------------------------------------------
+            # ---- Deciding --------------------------------------------------
             o = torch.from_numpy(self.obs).unsqueeze(0)
             s = torch.from_numpy(self.state).unsqueeze(0)
             with torch.no_grad():
@@ -184,14 +184,14 @@ class Agent:
             logp = float(torch.log(probs[a] + 1e-10))
             obs_before, state_before, frame_before = self.obs, self.state, self.frame
 
-            # ---- Handeln ----------------------------------------------------
+            # ---- Acting -----------------------------------------------------
             frame, obs, state, r, done, parts, outcome = self.env.step(a)
             self.stats["steps"] += 1
             acc_reward += r
             if self.learning:
                 self.buf.append((obs_before, state_before, a, logp, float(value[0]), r, done))
 
-            # ---- Anzeige (gedrosselt) --------------------------------------
+            # ---- Display (throttled) ---------------------------------------
             now = time.time()
             if now - last_frame_t >= 1 / FRAME_FPS or self.speed != "max":
                 last_frame_t = now
@@ -205,7 +205,7 @@ class Agent:
             else:
                 self.frame, self.obs, self.state = frame, obs, state
 
-            # ---- Lernen -----------------------------------------------------
+            # ---- Learning ---------------------------------------------------
             if self.learning and len(self.buf) >= HP["rollout"]:
                 self._ppo_update()
 
@@ -254,7 +254,7 @@ class Agent:
         with torch.no_grad():
             _, next_v, _ = self.model(torch.from_numpy(self.obs).unsqueeze(0),
                                       torch.from_numpy(self.state).unsqueeze(0))
-        # Generalized Advantage Estimation: "War es besser als erwartet?"
+        # Generalized Advantage Estimation: "Was it better than expected?"
         n = len(self.buf)
         adv = torch.zeros(n)
         last = 0.0

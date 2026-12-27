@@ -1,17 +1,17 @@
 """
-DoomGPT – die mini·llm-Architektur, aber für Bilder statt Text.
+DoomGPT – the mini·llm architecture, but for images instead of text.
 
-Statt Bytes liest der Transformer eine Folge von "Seh-Tokens":
-  [CLS] [ZUSTAND] [Patch 1] [Patch 2] … [Patch 48]
+Instead of bytes the transformer reads a sequence of "vision tokens":
+  [CLS] [STATE] [patch 1] [patch 2] … [patch 48]
 
-* Das Spielbild (64×48, RGB + Bewegungskanal) wird in 8×8-Kacheln zerlegt,
-  jede Kachel wird – wie ein Wort – in einen Vektor eingebettet.
-* Der ZUSTAND-Token enthält Gesundheit, Rüstung, Munition und die letzte Aktion.
-* Das CLS-Token sammelt per Attention alles Wichtige ein; daraus berechnen zwei
-  Köpfe die Aktions-Wahrscheinlichkeiten (Policy) und eine Erwartung, wie gut
-  die Lage ist (Value).
-* Im Gegensatz zum Text-Modell gibt es keine kausale Maske: jedes Token darf
-  jedes andere sehen.
+* The game image (64×48, RGB + motion channel) is split into 8×8 tiles,
+  every tile is – like a word – embedded into a vector.
+* The STATE token contains health, armour, ammo and the last action.
+* The CLS token collects everything important by attention; from it two heads
+  compute the action probabilities (policy) and an expectation of how good
+  the situation is (value).
+* Unlike the text model there is no causal mask: every token may
+  see every other one.
 """
 from __future__ import annotations
 
@@ -103,7 +103,7 @@ class DoomGPT(nn.Module):
             if isinstance(m, nn.Linear):
                 nn.init.normal_(m.weight, std=0.02)
                 nn.init.zeros_(m.bias)
-        nn.init.normal_(self.policy.weight, std=0.01)  # anfangs ~gleichverteilte Aktionen
+        nn.init.normal_(self.policy.weight, std=0.01)  # at first ~uniformly distributed actions
 
     def num_params(self):
         return sum(p.numel() for p in self.parameters())
@@ -129,7 +129,7 @@ class DoomGPT(nn.Module):
         logits, value = self.policy(h), self.value(h).squeeze(-1)
         tr = None
         if trace:
-            # Attention des CLS-Tokens (=Entscheider) auf alle Tokens, pro Layer und Head
+            # attention of the CLS token (= decision maker) to all tokens, per layer and head
             tr = {"cls_attn": [a[0, :, 0, :] for a in atts],
                   "patch_norm": x[0, 2:].norm(dim=-1)}
         return logits, value, tr

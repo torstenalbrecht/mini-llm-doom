@@ -1,10 +1,10 @@
 """
-Doom-Umgebung auf Basis von ViZDoom.
+Doom environment based on ViZDoom.
 
-* "doom"  → doom.wad  (Original) oder freedoom1.wad (frei, mitgeliefert)
-* "doom2" → doom2.wad (Original) oder freedoom2.wad (frei, mitgeliefert)
+* "doom"  → doom.wad  (original) or freedoom1.wad (free, included)
+* "doom2" → doom2.wad (original) or freedoom2.wad (free, included)
 
-Eigene Original-WADs einfach in WAD_DIR legen (Standard: ./wads).
+Simply put your own original WADs into WAD_DIR (default: ./wads).
 """
 from __future__ import annotations
 
@@ -27,7 +27,7 @@ GAMES = {
 B = vzd.Button
 BUTTONS = [B.MOVE_FORWARD, B.MOVE_BACKWARD, B.TURN_LEFT, B.TURN_RIGHT,
            B.MOVE_LEFT, B.MOVE_RIGHT, B.ATTACK, B.USE]
-# Aktionen = Tastenkombinationen
+# Actions = key combinations
 ACTIONS = [
     ("vorwärts",          {B.MOVE_FORWARD}),
     ("links drehen",      {B.TURN_LEFT}),
@@ -47,26 +47,26 @@ V = vzd.GameVariable
 VARS = [V.HEALTH, V.ARMOR, V.SELECTED_WEAPON_AMMO, V.KILLCOUNT, V.ITEMCOUNT, V.SECRETCOUNT,
         V.DAMAGECOUNT, V.DAMAGE_TAKEN, V.POSITION_X, V.POSITION_Y, V.DEAD]
 
-OBS_W, OBS_H = 64, 48       # Auflösung, die das Modell sieht
-FRAME_SKIP = 4              # jede Aktion wird 4 Tics gehalten (≈ 8,75 Entscheidungen/s)
-CELL = 96                   # Rastergröße für die Erkundungsbelohnung (Map-Einheiten)
+OBS_W, OBS_H = 64, 48       # resolution the model sees
+FRAME_SKIP = 4              # every action is held for 4 tics (≈ 8.75 decisions/s)
+CELL = 96                   # grid size for the exploration reward (map units)
 
-# Belohnungen – hier lässt sich das Verhalten formen
+# Rewards – this is where the behaviour can be shaped
 REWARDS = {
-    "kill": 1.0,            # Gegner besiegt
-    "damage_dealt": 0.01,   # pro Schadenspunkt am Gegner
-    "damage_taken": -0.01,  # pro eigenem Schadenspunkt
-    "explore": 0.04,        # neues Kartenfeld betreten
-    "item": 0.1,            # Gegenstand aufgesammelt
-    "secret": 0.5,          # Geheimraum gefunden
+    "kill": 1.0,            # enemy defeated
+    "damage_dealt": 0.01,   # per point of damage to the enemy
+    "damage_taken": -0.01,  # per point of damage taken
+    "explore": 0.04,        # entered a new map cell
+    "item": 0.1,            # item picked up
+    "secret": 0.5,          # secret area found
     "death": -1.0,
-    "exit": 5.0,            # Level geschafft
-    "step": -0.001,         # leichter Zeitdruck
+    "exit": 5.0,            # level completed
+    "step": -0.001,         # slight time pressure
 }
 
 
 def find_wad(game: str) -> tuple[str, bool]:
-    """Pfad zur WAD; zweiter Wert True = Original, False = Freedoom."""
+    """Path to the WAD; second value True = original, False = Freedoom."""
     g = GAMES[game]
     for name in g["wads"]:
         p = os.path.join(WAD_DIR, name)

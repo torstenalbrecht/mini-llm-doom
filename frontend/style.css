@@ -5,8 +5,8 @@
   --line: #2a2f38;
   --text: #e6e8eb;
   --muted: #8b93a1;
-  --accent: #ffb000;        /* Bernstein: alles, was das Modell "wählt" */
-  --accent-2: #4cc9f0;      /* Cyan: Aufmerksamkeit / Struktur */
+  --accent: #ffb000;        /* amber: everything the model "chooses" */
+  --accent-2: #4cc9f0;      /* cyan: attention / structure */
   --good: #5ad19a;
   --bad: #ff6b6b;
   --mono: ui-monospace, "JetBrains Mono", "SF Mono", Menlo, Consolas, monospace;
@@ -18,7 +18,7 @@ html, body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.
 a { color: var(--accent-2); }
 button, input, select, textarea { font: inherit; color: inherit; }
 
-/* ---------- Kopfzeile ---------- */
+/* ---------- Header ---------- */
 header.top {
   display: flex; align-items: center; gap: 24px; padding: 12px 24px;
   border-bottom: 1px solid var(--line); background: var(--panel); position: sticky; top: 0; z-index: 5;
@@ -39,7 +39,7 @@ nav.tabs a.on { color: #111; background: var(--accent); font-weight: 600; }
 .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--muted); margin-right: 6px; vertical-align: middle; }
 .dot.live { background: var(--good); box-shadow: 0 0 8px var(--good); }
 
-/* ---------- Bausteine ---------- */
+/* ---------- Building blocks ---------- */
 main { padding: 24px; max-width: 1400px; margin: 0 auto; }
 .panel { background: var(--panel); border: 1px solid var(--line); border-radius: var(--r); padding: 16px 18px; }
 .panel h2 { margin: 0 0 4px; font-size: 13px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); font-weight: 600; }

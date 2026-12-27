@@ -5,10 +5,10 @@ services:
     ports:
       - "8000:8000"
     volumes:
-      - ./checkpoints:/app/checkpoints   # gespeicherte Spielstände des Modells
-      - ./wads:/app/wads:ro              # optional: doom.wad / doom2.wad (Originale)
+      - ./checkpoints:/app/checkpoints   # saved states of the model
+      - ./wads:/app/wads:ro              # optional: doom.wad / doom2.wad (originals)
     environment:
       TORCH_THREADS: "4"
-      GAME: "doom2"        # Start-Spiel: doom | doom2
-      AUTOSTART: "0"       # 1 = beim Start sofort losspielen und lernen
+      GAME: "doom2"        # game at start: doom | doom2
+      AUTOSTART: "0"       # 1 = start playing and learning right away
     restart: unless-stopped

@@ -1,4 +1,4 @@
-// mini·llm doom – Dashboard
+// mini·llm doom – dashboard
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
@@ -26,7 +26,7 @@ async function act(fn, okMsg) {
 }
 
 // ------------------------------------------------------------------ state
-let S = null;                    // letzter Status
+let S = null;                    // last status
 let actions = [], grid = [6, 8];
 let epHist = [], updHist = [];
 const spark = { value: [], reward: [] };
@@ -51,13 +51,13 @@ function onStatus(s) {
   actions = s.model.actions; grid = s.model.grid;
   const c = s.model.config;
   $("#badge").innerHTML = `DoomGPT · ${c.n_layer} Layer · ${c.n_head} Heads · Breite ${c.n_embd} · <b>${fmtInt(s.model.params)}</b> Param. · ${(s.model.bytes / 1e6).toFixed(2)} MB`;
-  // Spielwahl
+  // Game selection
   $$("input[name=game]").forEach((r) => (r.checked = r.value === s.env.game));
   const maps = s.games[s.env.game].maps;
   $("#map").innerHTML = maps.map((m) => `<option ${m === s.env.map ? "selected" : ""}>${m}</option>`).join("");
   $("#skill").value = s.env.skill;
   $("#game-info").textContent = `${s.env.title} · ${s.env.map} · ${s.env.wad}${s.env.original ? "" : " (Freedoom)"}`;
-  // Steuerung
+  // Controls
   $("#play").textContent = s.running ? "⏸ Pause" : "▶ Start";
   $("#play").classList.toggle("primary", !s.running);
   $("#learning").checked = s.learning;
@@ -65,12 +65,12 @@ function onStatus(s) {
   $("#screen-msg").hidden = s.running || !!lastStep;
   if (!s.running && !lastStep) $("#screen-msg").textContent = "Drücke ▶ Start";
   $("#learn-state").textContent = s.learning ? `lernt · Stand: ${s.stats.loaded_from}` : `spielt nur (lernt nicht) · Stand: ${s.stats.loaded_from}`;
-  // Statistik & Verläufe
+  // Statistics & histories
   epHist = s.episode_hist; updHist = s.update_hist;
   setStats(s.stats);
   drawEpisodes(); drawUpdates(); renderEpTable();
   buildHeads(c.n_layer, c.n_head);
-  // Reset-Dialog vorbelegen
+  // Preset the reset dialog
   $("#r-layer").value = c.n_layer; $("#r-head").value = c.n_head; $("#r-embd").value = c.n_embd;
 }
 
@@ -87,7 +87,7 @@ frameImg.onload = () => $("#screen").getContext("2d").drawImage(frameImg, 0, 0, 
 viewImg.onload = () => $("#view").getContext("2d").drawImage(viewImg, 0, 0);
 motionImg.onload = () => $("#motion").getContext("2d").drawImage(motionImg, 0, 0);
 
-// Kontrast-Skalierung: zeigt, welche Kacheln *mehr* Aufmerksamkeit bekommen als andere
+// Contrast scaling: shows which tiles get *more* attention than others
 function heat(ctx, vals, rows, cols, color) {
   const mx = Math.max(...vals), mn = Math.min(...vals), span = mx - mn || 1;
   ctx.clearRect(0, 0, cols, rows);
@@ -107,7 +107,7 @@ function onStep(m) {
   motionImg.src = "data:image/png;base64," + m.motion;
   $("#stepno").textContent = fmtInt(m.step);
 
-  // Aufmerksamkeit: Mittel über alle Layer und Heads
+  // Attention: average over all layers and heads
   const [rows, cols] = grid, N = rows * cols;
   const avg = new Array(N).fill(0); let cnt = 0;
   m.attn.forEach((L) => L.forEach((h) => { h.forEach((v, i) => (avg[i] += v)); cnt++; }));
@@ -124,7 +124,7 @@ function onStep(m) {
   const st = m.attn_state.flat();
   $("#s-statetok").textContent = (st.reduce((a, b) => a + b, 0) / st.length * 100).toFixed(1) + " %";
 
-  // Entscheidung
+  // Decision
   const mx = Math.max(...m.probs);
   $("#bars").innerHTML = m.probs.map((p, i) => `
     <div class="bar ${i === m.action ? "chosen" : ""}">
@@ -150,7 +150,7 @@ function onStep(m) {
   $("#h-ret").textContent = fmt(m.ep.return);
   $("#h-health").style.color = m.vars.HEALTH < 30 ? "var(--bad)" : "";
 
-  // Belohnungs-Ereignisse
+  // Reward events
   const names = { kill: "Gegner besiegt", item: "Gegenstand", secret: "Geheimraum!", damage_taken: "Treffer kassiert",
     damage_dealt: "Treffer gelandet", death: "gestorben", exit: "Level geschafft!" };
   for (const [k, v] of Object.entries(m.parts || {})) {
@@ -161,7 +161,7 @@ function onStep(m) {
     $("#pops").prepend(d); setTimeout(() => d.remove(), 2300);
   }
 
-  // Schritte live mitzählen
+  // count steps live
   if (S) { S.stats.steps = m.step; $("#l-steps").textContent = fmtInt(m.step); }
 }
 
@@ -270,7 +270,7 @@ function drawSpark() {
 }
 addEventListener("resize", () => { drawEpisodes(); drawUpdates(); drawSpark(); });
 
-// ------------------------------------------------------------------ Steuerung
+// ------------------------------------------------------------------ Controls
 $("#play").onclick = () => act(() => api("/api/control", { running: !S.running }));
 $("#learning").onchange = (e) => act(() => api("/api/control", { learning: e.target.checked }),
   e.target.checked ? "Lernen eingeschaltet" : "Nur spielen – das Modell verändert sich nicht");

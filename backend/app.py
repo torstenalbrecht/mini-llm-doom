@@ -1,4 +1,4 @@
-"""mini·llm doom – Server. Dashboard unter http://localhost:8000"""
+"""mini·llm doom – server. Dashboard at http://localhost:8000"""
 from __future__ import annotations
 
 import asyncio
@@ -28,7 +28,7 @@ class Hub:
         try:
             q.put_nowait(msg)
         except asyncio.QueueFull:
-            # langsamer Browser: Bilder verwerfen, wichtige Events behalten
+            # slow browser: drop images, keep important events
             if msg["type"] != "step":
                 try:
                     q.get_nowait()
