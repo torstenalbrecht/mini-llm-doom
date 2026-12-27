@@ -1,32 +1,32 @@
-# mini·llm – ein eigenes Sprachmodell von Grund auf programmieren
+# mini·llm – programming your own language model from scratch
 
 Nov 24, 2026 · @T
 
-## Überblick: was wir bauen
+## Overview: what we are building
 
-Wir bauen ein GPT-artiges Sprachmodell mit 858.880 Parametern (3,4 MB), das Text Byte für Byte fortsetzt. Dazu kommen ein Trainingsprogramm, ein Webserver und drei Oberflächen: Chat, Inspector und Training. Am Ende liest du jede Zeile des Modells selbst geschrieben, ohne fertige LLM-Bibliothek. PyTorch liefert nur Grundbausteine wie Matrixmultiplikation und automatische Ableitungen.
+We are building a GPT-style language model with 858,880 parameters (3.4 MB) that continues text byte by byte. It comes with a training program, a web server and three interfaces: chat, inspector and training. In the end you will have written every line of the model yourself, without a ready-made LLM library. PyTorch only provides basic building blocks such as matrix multiplication and automatic differentiation.
 
-Das Prinzip ist bei kleinen und großen Modellen gleich: Das Modell bekommt eine Folge von Tokens und schätzt für jedes mögliche nächste Token eine Wahrscheinlichkeit. Beim Training vergleicht es diese Schätzung mit dem echten nächsten Token und korrigiert seine Gewichte ein kleines Stück. Beim Generieren zieht es ein Token aus der Verteilung, hängt es an und wiederholt das.
+The principle is the same for small and large models: the model receives a sequence of tokens and estimates a probability for every possible next token. In training it compares this estimate with the actual next token and corrects its weights a little. When generating, it draws a token from the distribution, appends it and repeats.
 
-Der Weg durch das Modell in einem Satz pro Station:
+The path through the model, one sentence per station:
 
-1. **Tokenizer:** Text wird zu Zahlen, hier zu UTF-8-Bytes (0–255).
-2. **Embedding:** Jede Zahl wird zu einem Vektor mit 128 Werten, plus ein Vektor für die Position.
-3. **4 Transformer-Blöcke:** Attention mischt Information zwischen Positionen, ein MLP verarbeitet jede Position einzeln.
-4. **Ausgabe:** Der letzte Vektor wird zurück auf 256 Werte projiziert, Softmax macht daraus Wahrscheinlichkeiten.
-5. **Sampling:** Ein Byte wird gezogen und an den Text gehängt.
+1. **Tokenizer:** text becomes numbers, here UTF-8 bytes (0–255).
+2. **Embedding:** every number becomes a vector with 128 values, plus a vector for the position.
+3. **4 transformer blocks:** attention mixes information between positions, an MLP processes each position individually.
+4. **Output:** the last vector is projected back to 256 values, softmax turns them into probabilities.
+5. **Sampling:** one byte is drawn and appended to the text.
 
-&#91;embedded content: Aufbau der mini·llm · vom Text zum nächsten Byte\]
+&#91;embedded content: Structure of mini·llm · from text to the next byte\]
 
-Der Kern sind die vier Transformer-Blöcke, alles davor übersetzt Text in Vektoren, alles danach zurück in ein Byte. Beim Training endet der Weg im Loss statt im Sampling.
+The core is the four transformer blocks. Everything before them translates text into vectors, everything after them back into a byte. In training, the path ends in the loss instead of in sampling.
 
-Die Größe ist bewusst auf 5 MB begrenzt. So trainiert das Modell in rund 30 Minuten auf einem normalen Prozessor, und jeder Zwischenschritt bleibt sichtbar. Später (Schritt 11) heben wir die Grenze per Option auf.
+The size is deliberately limited to 5 MB. That way the model trains in about 30 minutes on an ordinary processor, and every intermediate step remains visible. Later (step 11) we lift the limit with an option.
 
-Die Dokumentation folgt der Reihenfolge, in der man das Projekt am besten selbst schreibt. Jeder Schritt endet mit einem kleinen Test, damit Fehler früh auffallen.
+This guide follows the order in which it is best to write the project yourself. Every step ends with a small test, so that mistakes show up early.
 
-## Voraussetzungen und Projektstruktur
+## Requirements and project structure
 
-Du brauchst Python 3.11 oder neuer, PyTorch (CPU reicht) und FastAPI. Eine Grafikkarte ist nicht nötig. Gute Python-Kenntnisse und ein Grundverständnis von Vektoren und Matrizen helfen, Mathematik-Vorwissen darüber hinaus nicht.
+You need Python 3.11 or later, PyTorch (CPU is enough) and FastAPI. A graphics card is not necessary. Good Python skills and a basic understanding of vectors and matrices help; no further mathematics is needed.
 
 ```bash
 python -m venv .venv && source .venv/bin/activate
@@ -34,56 +34,56 @@ pip install torch --index-url https://download.pytorch.org/whl/cpu
 pip install fastapi "uvicorn[standard]" python-multipart
 ```
 
-Die CPU-Variante von PyTorch ist etwa 200 MB groß, die CUDA-Variante über 2 GB.
+The CPU version of PyTorch is about 200 MB, the CUDA version more than 2 GB.
 
-Die Projektstruktur trennt Modell, Training und Server, damit jeder Teil einzeln testbar bleibt:
+The project structure separates model, training and server, so that each part can be tested on its own:
 
 ```
 mini-llm/
   backend/
-    model.py      Tokenizer, Modell, Speichern/Laden, Größenschätzung
-    engine.py     Generieren (Sampling) und Trace-Daten für den Inspector
-    trainer.py    Training in einem Hintergrund-Thread
-    train_cli.py  Training über die Kommandozeile
+    model.py      tokenizer, model, save/load, size estimate
+    engine.py     generation (sampling) and trace data for the inspector
+    trainer.py    training in a background thread
+    train_cli.py  training from the command line
     app.py        FastAPI: REST + WebSockets
   frontend/       index.html (Chat), inspector.html, train.html, style.css, common.js
-  data/           Trainingstexte (.txt)
-  models/         Checkpoints (.pt)
+  data/           training texts (.txt)
+  models/         checkpoints (.pt)
 ```
 
-Als Startkorpus eignet sich *Tiny Shakespeare* (1,1 MB, gemeinfrei) aus dem GitHub-Repository karpathy/char-rnn. Für Deutsch eignen sich gemeinfreie Texte von Project Gutenberg, zum Beispiel Faust oder Grimms Märchen.
+A good starting corpus is *Tiny Shakespeare* (1.1 MB, public domain) from the GitHub repository karpathy/char-rnn. For German, public-domain texts from Project Gutenberg work well, for example Faust or Grimms' fairy tales.
 
-## Schritt 1: Der Tokenizer
+## Step 1: The tokenizer
 
-Unser Tokenizer zerlegt Text in UTF-8-Bytes, das Vokabular hat also genau 256 Einträge. Große Modelle nutzen Byte-Pair-Encoding mit 50.000 bis 200.000 Tokens, die ganze Wortteile abbilden. Für ein Lernprojekt hat der Byte-Tokenizer drei Vorteile:
+Our tokenizer splits text into UTF-8 bytes, so the vocabulary has exactly 256 entries. Large models use byte-pair encoding with 50,000 to 200,000 tokens that represent whole parts of words. For a learning project, the byte tokenizer has three advantages:
 
-- **Kein Training nötig:** Der Tokenizer ist sofort fertig und ändert sich nie.
-- **Jeder Text funktioniert:** Umlaute, Emojis und Code werden ohne Sonderfälle verarbeitet. Ein Modell kann deshalb später auf beliebigen Texten weitertrainiert werden.
-- **Kleines Vokabular:** Die Embedding-Tabelle hat nur 256 × 128 = 32.768 Werte. Mit 50.000 Tokens wären es 6,4 Millionen, weit über dem 5-MB-Budget.
+- **No training needed:** the tokenizer is finished immediately and never changes.
+- **Any text works:** umlauts, emojis and code are processed without special cases. A model can therefore be trained further on any text later.
+- **Small vocabulary:** the embedding table only has 256 × 128 = 32,768 values. With 50,000 tokens it would be 6.4 million, far beyond the 5 MB budget.
 
-Der Preis: Das Modell muss Rechtschreibung Buchstabe für Buchstabe lernen, und ein Umlaut belegt zwei Tokens. Bei 256 Bytes Kontext passen damit nur etwa 40 Wörter in das „Gedächtnis“.
+The price: the model has to learn spelling letter by letter, and an umlaut takes two tokens. With 256 bytes of context, only about 40 words fit into its "memory".
 
 ```python
 def encode(text: str) -> list[int]:
     return list(text.encode("utf-8", errors="replace"))
 
 def decode(ids: list[int]) -> str:
-    # errors="replace": unvollständige Byte-Folgen werden zu � statt abzustürzen
+    # errors="replace": incomplete byte sequences become � instead of crashing
     return bytes(ids).decode("utf-8", errors="replace")
 
 def token_label(i: int) -> str:
-    """Lesbare Anzeige eines Bytes für die Visualisierung."""
+    """Readable display of a byte for the visualisation."""
     if i == 10: return "⏎"
     if i == 32: return "␣"
     if 33 <= i < 127: return chr(i)
-    return f"<{i:02X}>"   # z. B. <C3> als erstes Byte von ä
+    return f"<{i:02X}>"   # e.g. <C3> as the first byte of ä
 ```
 
-**Test:** `encode("ä")` ergibt `[195, 164]`, und `decode(encode("Hallo Wält"))` liefert den Originaltext zurück.
+**Test:** `encode("ä")` gives `[195, 164]`, and `decode(encode("Hallo Wält"))` returns the original text.
 
-## Schritt 2: Trainingsdaten und Batches
+## Step 2: Training data and batches
 
-Das gesamte Korpus wird einmal in einen langen Tensor aus Byte-Zahlen geladen, 90 % zum Training und 10 % zur Kontrolle. Ein Trainingsbeispiel ist ein zufälliger Ausschnitt von 256 Bytes. Das Ziel ist derselbe Ausschnitt, um eine Position verschoben: An jeder Stelle soll das Modell das nächste Byte vorhersagen.
+The entire corpus is loaded once into a long tensor of byte numbers, 90 % for training and 10 % for validation. A training example is a random excerpt of 256 bytes. The target is the same excerpt shifted by one position: at every point the model should predict the next byte.
 
 ```python
 import torch
@@ -97,20 +97,20 @@ def get_batch(d, batch_size=32, block_size=256):
     ix = torch.randint(len(d) - block_size - 1, (batch_size,))
     x = torch.stack([d[i : i + block_size] for i in ix])
     y = torch.stack([d[i + 1 : i + block_size + 1] for i in ix])
-    return x, y   # beide: [32, 256]
+    return x, y   # both: [32, 256]
 ```
 
-Ein Ausschnitt liefert damit 256 Trainingsaufgaben auf einmal. Bei „ROMEO:“ lauten sie: nach „R“ kommt „O“, nach „RO“ kommt „M“, nach „ROM“ kommt „E“ und so weiter. Die kausale Maske in Schritt 4 sorgt dafür, dass das Modell dabei nicht in die Zukunft schauen kann.
+One excerpt thus provides 256 training tasks at once. For "ROMEO:" they are: after "R" comes "O", after "RO" comes "M", after "ROM" comes "E" and so on. The causal mask in step 4 makes sure that the model can't look into the future.
 
-Die Kontrolldaten am Ende des Texts sieht das Modell nie beim Lernen. Steigt ihr Fehler, während der Trainingsfehler weiter sinkt, lernt das Modell auswendig statt zu verallgemeinern (Overfitting).
+The model never sees the validation data at the end of the text while learning. If the validation error rises while the training error keeps falling, the model is memorising instead of generalising (overfitting).
 
-**Test:** `x[0, 1:]` und `y[0, :-1]` müssen identisch sein.
+**Test:** `x[0, 1:]` and `y[0, :-1]` must be identical.
 
-## Schritt 3: Embeddings für Token und Position
+## Step 3: Embeddings for token and position
 
-Ein Embedding ist eine Nachschlagetabelle: Byte 82 („R“) bekommt Zeile 82, einen lernbaren Vektor mit 128 Zahlen. Am Anfang sind diese Zahlen zufällig. Im Training wandern ähnliche Zeichen zusammen, etwa Vokale oder Satzzeichen.
+An embedding is a lookup table: byte 82 ("R") gets row 82, a learnable vector with 128 numbers. At first these numbers are random. During training, similar characters move closer together, such as vowels or punctuation marks.
 
-Attention allein weiß nicht, in welcher Reihenfolge Tokens stehen. Deshalb addieren wir einen zweiten Vektor, der nur von der Position (0–255) abhängt. Auch er wird gelernt.
+Attention alone doesn't know in which order tokens appear. So we add a second vector that only depends on the position (0–255). It is learned too.
 
 ```python
 import torch.nn as nn
@@ -119,7 +119,7 @@ from dataclasses import dataclass
 @dataclass
 class GPTConfig:
     vocab_size: int = 256
-    block_size: int = 256   # Kontextlänge in Bytes
+    block_size: int = 256   # context length in bytes
     n_layer: int = 4
     n_head: int = 4
     n_embd: int = 128
@@ -128,32 +128,32 @@ class GPTConfig:
 tok_emb = nn.Embedding(cfg.vocab_size, cfg.n_embd)   # 256 × 128
 pos_emb = nn.Embedding(cfg.block_size, cfg.n_embd)   # 256 × 128
 
-# idx: [B, T] Byte-Zahlen
+# idx: [B, T] byte numbers
 pos = torch.arange(T)
 x = tok_emb(idx) + pos_emb(pos)   # [B, T, 128]
 ```
 
-Ab hier ist jede Position ein Vektor mit 128 Werten, der Form `[Batch, Zeit, Kanäle]` = `[B, T, C]`. Diese Form behält der Datenstrom durch alle Blöcke bei.
+From here on every position is a vector with 128 values, in the shape `[batch, time, channels]` = `[B, T, C]`. The data stream keeps this shape through all blocks.
 
-In der Konfiguration stecken alle Stellschrauben der Größe. `n_embd` (Breite) und `n_layer` (Tiefe) bestimmen die Parameterzahl fast allein (Schritt 6).
+The configuration contains all the knobs for the size. `n_embd` (width) and `n_layer` (depth) determine the number of parameters almost on their own (step 6).
 
-## Schritt 4: Kausale Multi-Head-Self-Attention
+## Step 4: Causal multi-head self-attention
 
-Attention ist der Teil, in dem Positionen Information austauschen: Jedes Token entscheidet, welche früheren Tokens für seine Vorhersage wichtig sind. Dazu erzeugt jede Position drei Vektoren:
+Attention is the part where positions exchange information: every token decides which earlier tokens matter for its prediction. For this, every position creates three vectors:
 
-- **Query (q):** „Wonach suche ich?“
-- **Key (k):** „Was biete ich an?“
-- **Value (v):** „Was gebe ich weiter, wenn man mich auswählt?“
+- **Query (q):** "What am I looking for?"
+- **Key (k):** "What do I offer?"
+- **Value (v):** "What do I pass on if I am chosen?"
 
-Das Skalarprodukt von q mit allen k ergibt eine Punktzahl pro Paar. Softmax macht daraus Gewichte, die sich zu 1 summieren. Die Ausgabe ist der gewichtete Mittelwert der v-Vektoren.
+The dot product of q with all k gives a score per pair. Softmax turns the scores into weights that add up to 1. The output is the weighted average of the v vectors.
 
 ```latex
 \mathrm{Attention}(Q,K,V) = \mathrm{softmax}\left(\frac{QK^\top}{\sqrt{d_k}} + M\right) V
 ```
 
-Die Division durch die Wurzel von d\_k (hier 32) hält die Punktzahlen klein, sonst würde Softmax fast immer nur ein Token wählen. M ist die **kausale Maske**: Sie setzt alle Punktzahlen für spätere Positionen auf minus unendlich. Ohne sie könnte das Modell beim Training einfach das nächste Byte ablesen.
+Dividing by the square root of d\_k (here 32) keeps the scores small; otherwise softmax would almost always choose just one token. M is the **causal mask**: it sets all scores for later positions to minus infinity. Without it the model could simply read off the next byte during training.
 
-**Multi-Head** heißt: Die 128 Kanäle werden in 4 Köpfe zu je 32 aufgeteilt, die unabhängig rechnen. Ein Kopf kann so auf das vorige Zeichen achten, ein anderer auf den Anfang des Worts oder der Zeile.
+**Multi-head** means: the 128 channels are split into 4 heads of 32 each, which compute independently. One head can then pay attention to the previous character, another to the beginning of the word or line.
 
 ```python
 import math
@@ -163,7 +163,7 @@ class CausalSelfAttention(nn.Module):
     def __init__(self, cfg):
         super().__init__()
         self.n_head = cfg.n_head
-        self.qkv = nn.Linear(cfg.n_embd, 3 * cfg.n_embd)   # q, k, v in einem Schritt
+        self.qkv = nn.Linear(cfg.n_embd, 3 * cfg.n_embd)   # q, k, v in one step
         self.proj = nn.Linear(cfg.n_embd, cfg.n_embd)
         self.drop = nn.Dropout(cfg.dropout)
         mask = torch.tril(torch.ones(cfg.block_size, cfg.block_size))
@@ -179,33 +179,33 @@ class CausalSelfAttention(nn.Module):
         k = k.view(B, T, self.n_head, hs).transpose(1, 2)
         v = v.view(B, T, self.n_head, hs).transpose(1, 2)
 
-        if not want_attn:   # schneller Pfad fürs Training
+        if not want_attn:   # fast path for training
             y = F.scaled_dot_product_attention(q, k, v, is_causal=True,
                     dropout_p=self.drop.p if self.training else 0.0)
             att = None
-        else:               # langsamer Pfad, liefert die Gewichte für den Inspector
+        else:               # slow path, provides the weights for the inspector
             att = (q @ k.transpose(-2, -1)) / math.sqrt(hs)
             att = att.masked_fill(self.mask[:, :, :T, :T] == 0, float("-inf"))
             att = F.softmax(att, dim=-1)
             y = att @ v
 
-        y = y.transpose(1, 2).contiguous().view(B, T, C)   # Köpfe wieder zusammen
+        y = y.transpose(1, 2).contiguous().view(B, T, C)   # merge the heads again
         return self.drop(self.proj(y)), att
 ```
 
-Die zwei Pfade rechnen dasselbe. `scaled_dot_product_attention` ist nur schneller und speichert die Gewichtsmatrix nicht, die wir fürs Visualisieren brauchen.
+Both paths compute the same thing. `scaled_dot_product_attention` is just faster and doesn't store the weight matrix, which we need for the visualisation.
 
-**Test:** Bei `want_attn=True` muss jede Zeile von `att` die Summe 1 haben, und alles oberhalb der Diagonale muss 0 sein.
+**Test:** with `want_attn=True`, every row of `att` must add up to 1, and everything above the diagonal must be 0.
 
-## Schritt 5: Der Transformer-Block
+## Step 5: The transformer block
 
-Ein Block besteht aus Attention und einem kleinen neuronalen Netz (MLP), jeweils mit LayerNorm davor und einer Residual-Verbindung drumherum. Vier solcher Blöcke hintereinander bilden das Modell.
+A block consists of attention and a small neural network (MLP), each with a LayerNorm in front and a residual connection around it. Four such blocks in a row form the model.
 
-- **LayerNorm** bringt jeden Vektor auf Mittelwert 0 und Streuung 1. Das hält die Zahlen in einem stabilen Bereich, egal wie tief das Netz ist.
-- **Residual-Verbindung** (`x = x + ...`): Jeder Block addiert nur eine Korrektur auf den Datenstrom, statt ihn zu ersetzen. Gradienten fließen dadurch ungehindert bis zu den ersten Schichten zurück.
-- **MLP:** Zwei lineare Schichten mit GELU dazwischen, die mittlere viermal so breit (512). Hier verarbeitet jede Position für sich, was Attention eingesammelt hat.
+- **LayerNorm** brings every vector to mean 0 and spread 1. That keeps the numbers in a stable range, however deep the network is.
+- **Residual connection** (`x = x + ...`): each block only adds a correction to the data stream instead of replacing it. Gradients therefore flow back unhindered to the first layers.
+- **MLP:** two linear layers with GELU in between, the middle one four times as wide (512). Here every position processes on its own what attention has collected.
 
-Attention verteilt Information also zwischen Positionen, das MLP verarbeitet sie an jeder Position.
+So attention distributes information between positions, and the MLP processes it at every position.
 
 ```python
 class Block(nn.Module):
@@ -223,19 +223,19 @@ class Block(nn.Module):
 
     def forward(self, x, want_attn=False):
         a, att = self.attn(self.ln1(x), want_attn)
-        x = x + a                      # Residual 1
+        x = x + a                      # residual 1
         m = self.mlp(self.ln2(x))
-        x = x + m                      # Residual 2
+        x = x + m                      # residual 2
         return x, att, m
 ```
 
-Die Norm steht *vor* Attention und MLP (Pre-LN), wie bei GPT-2. Diese Variante trainiert stabiler als die ursprüngliche Post-LN-Anordnung und braucht weniger Feintuning der Lernrate.
+The norm comes *before* attention and MLP (pre-LN), as in GPT-2. This variant trains more stably than the original post-LN arrangement and needs less fine-tuning of the learning rate.
 
-**Dropout** (10 %) schaltet im Training zufällig Werte ab. Das bremst Auswendiglernen, was bei nur 1 MB Text spürbar hilft. Bei der Generierung ist es automatisch aus (`model.eval()`).
+**Dropout** (10 %) randomly switches off values during training. That slows down memorising, which helps noticeably with only 1 MB of text. It is automatically off during generation (`model.eval()`).
 
-## Schritt 6: Das komplette Modell und seine Größe
+## Step 6: The complete model and its size
 
-Das Modell setzt die Teile zusammen: Embeddings, vier Blöcke, eine letzte LayerNorm und eine Ausgabeschicht auf 256 Werte. Der Kniff **Weight-Tying** nutzt für die Ausgabeschicht dieselbe Matrix wie für das Token-Embedding. Das spart 32.768 Parameter, und Ein- und Ausgabe sprechen dieselbe „Sprache“.
+The model puts the parts together: embeddings, four blocks, a final LayerNorm and an output layer with 256 values. The **weight tying** trick uses the same matrix for the output layer as for the token embedding. That saves 32,768 parameters, and input and output speak the same "language".
 
 ```python
 class TinyGPT(nn.Module):
@@ -248,13 +248,13 @@ class TinyGPT(nn.Module):
         self.blocks = nn.ModuleList([Block(cfg) for _ in range(cfg.n_layer)])
         self.ln_f = nn.LayerNorm(cfg.n_embd)
         self.head = nn.Linear(cfg.n_embd, cfg.vocab_size, bias=False)
-        self.head.weight = self.tok_emb.weight      # Weight-Tying
+        self.head.weight = self.tok_emb.weight      # weight tying
         self.apply(self._init)
 
     @staticmethod
     def _init(m):
         if isinstance(m, (nn.Linear, nn.Embedding)):
-            nn.init.normal_(m.weight, std=0.02)    # kleine Startwerte
+            nn.init.normal_(m.weight, std=0.02)    # small initial values
             if getattr(m, "bias", None) is not None:
                 nn.init.zeros_(m.bias)
 
@@ -270,23 +270,23 @@ class TinyGPT(nn.Module):
         return logits, loss
 ```
 
-So verteilen sich die 858.880 Parameter. Bei 4 Bytes pro Parameter (float32) sind das 3,44 MB:
+This is how the 858,880 parameters are distributed. At 4 bytes per parameter (float32) that is 3.44 MB:
 
-| Teil | Rechnung | Parameter |
+| Part | Calculation | Parameters |
 | --- | --- | --- |
-| Token-Embedding | 256 × 128 | 32.768 |
-| Positions-Embedding | 256 × 128 | 32.768 |
-| Attention je Block | 128 × 384 + 384 + 128 × 128 + 128 | 66.048 |
-| MLP je Block | 128 × 512 + 512 + 512 × 128 + 128 | 131.712 |
-| LayerNorms je Block | 2 × 256 | 512 |
-| 4 Blöcke zusammen | 4 × 198.272 | 793.088 |
-| Letzte LayerNorm | 2 × 128 | 256 |
-| Ausgabe (geteilt mit Token-Embedding) | – | 0 |
-| **Summe** |  | **858.880** |
+| Token embedding | 256 × 128 | 32,768 |
+| Position embedding | 256 × 128 | 32,768 |
+| Attention per block | 128 × 384 + 384 + 128 × 128 + 128 | 66,048 |
+| MLP per block | 128 × 512 + 512 + 512 × 128 + 128 | 131,712 |
+| LayerNorms per block | 2 × 256 | 512 |
+| 4 blocks together | 4 × 198,272 | 793,088 |
+| Final LayerNorm | 2 × 128 | 256 |
+| Output (shared with token embedding) | – | 0 |
+| **Total** |  | **858,880** |
 
-Faustregel: Ein Block kostet etwa 12 × n\_embd² Parameter. Doppelte Breite heißt also rund vierfache Größe, ein zusätzlicher Layer rund 200.000 Parameter mehr.
+Rule of thumb: a block costs about 12 × n\_embd² parameters. So double the width means roughly four times the size, and an additional layer about 200,000 more parameters.
 
-Die Größe lässt sich vorab schätzen, ohne Speicher zu belegen: Auf dem Gerät `meta` baut PyTorch nur die Form des Modells.
+The size can be estimated in advance without using memory: on the device `meta`, PyTorch only builds the shape of the model.
 
 ```python
 def estimate_bytes(cfg) -> int:
@@ -295,13 +295,13 @@ def estimate_bytes(cfg) -> int:
     return sum(p.numel() for p in m.parameters()) * 4
 ```
 
-**Test:** `TinyGPT(GPTConfig())` muss 858.880 Parameter haben. Ein untrainiertes Modell hat einen Loss von etwa ln(256) = 5,55, also reines Raten.
+**Test:** `TinyGPT(GPTConfig())` must have 858,880 parameters. An untrained model has a loss of about ln(256) = 5.55, i.e. pure guessing.
 
-## Schritt 7: Training
+## Step 7: Training
 
-Training ist eine Schleife aus vier Zeilen: Batch holen, Loss berechnen, Gradienten rückwärts berechnen, Gewichte anpassen. Mit 2.000 Schritten auf Tiny Shakespeare sinkt der Kontroll-Loss von 5,55 auf 1,56. Das dauert auf 2 CPU-Kernen knapp 30 Minuten.
+Training is a loop of four lines: fetch a batch, compute the loss, compute the gradients backwards, adjust the weights. With 2,000 steps on Tiny Shakespeare the validation loss drops from 5.55 to 1.56. That takes just under 30 minutes on 2 CPU cores.
 
-Der **Loss** ist die Kreuzentropie: der negative Logarithmus der Wahrscheinlichkeit, die das Modell dem richtigen Byte gegeben hat. Gibt es dem richtigen Byte 50 %, ist der Loss 0,69. Bei 1 % ist er 4,6.
+The **loss** is the cross-entropy: the negative logarithm of the probability the model gave to the correct byte. If it gives the correct byte 50 %, the loss is 0.69. At 1 % it is 4.6.
 
 ```python
 model = TinyGPT(GPTConfig())
@@ -310,9 +310,9 @@ opt = torch.optim.AdamW(model.parameters(), lr=3e-3,
 steps, warmup = 2000, 100
 
 def lr_at(it):
-    if it < warmup:                            # sanft hochfahren
+    if it < warmup:                            # ramp up gently
         return 3e-3 * (it + 1) / warmup
-    r = (it - warmup) / (steps - warmup)       # dann per Kosinus absenken
+    r = (it - warmup) / (steps - warmup)       # then lower along a cosine
     return 3e-3 * (0.1 + 0.9 * 0.5 * (1 + math.cos(math.pi * r)))
 
 model.train()
@@ -323,18 +323,18 @@ for it in range(steps):
     _, loss = model(x, y)
     opt.zero_grad(set_to_none=True)
     loss.backward()
-    torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)   # Ausreißer kappen
+    torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)   # cap outliers
     opt.step()
 ```
 
-Die wichtigsten Entscheidungen:
+The most important decisions:
 
-- **AdamW** passt die Schrittweite für jeden Parameter einzeln an. `weight_decay` zieht Gewichte leicht Richtung 0 und bremst Auswendiglernen.
-- **Warmup** (100 Schritte): Am Anfang sind die Gradienten wild. Eine kleine Lernrate verhindert, dass das Modell gleich zu Beginn kippt.
-- **Kosinus-Abfall:** Gegen Ende werden die Schritte kleiner, damit sich das Modell in einem guten Minimum einpendelt. Die Lernrate fällt auf 10 % des Startwerts.
-- **Gradient-Clipping** auf 1,0 fängt einzelne extreme Batches ab.
+- **AdamW** adapts the step size for each parameter individually. `weight_decay` pulls weights slightly towards 0 and slows down memorising.
+- **Warmup** (100 steps): at the beginning the gradients are wild. A small learning rate keeps the model from going off the rails right at the start.
+- **Cosine decay:** towards the end the steps get smaller, so that the model settles into a good minimum. The learning rate drops to 10 % of its initial value.
+- **Gradient clipping** at 1.0 catches individual extreme batches.
 
-Alle 100 bis 500 Schritte misst eine **Evaluation** den Loss auf Trainings- und Kontrolldaten, mit `torch.no_grad()` und `model.eval()`:
+Every 100 to 500 steps an **evaluation** measures the loss on training and validation data, with `torch.no_grad()` and `model.eval()`:
 
 ```python
 @torch.no_grad()
@@ -347,7 +347,7 @@ def evaluate():
     return out
 ```
 
-**Speichern:** Der Checkpoint enthält Konfiguration und Gewichte. Die geteilte Ausgabematrix lassen wir weg und stellen die Verknüpfung beim Laden wieder her.
+**Saving:** the checkpoint contains configuration and weights. We leave out the shared output matrix and restore the link when loading.
 
 ```python
 def save_model(model, path, meta=None):
@@ -362,29 +362,29 @@ def load_model(path):
     return model.eval(), ck["meta"]
 ```
 
-Im fertigen Projekt läuft diese Schleife in einem Hintergrund-Thread (`trainer.py`). Sie meldet alle 10 Schritte den Loss und bei jeder Evaluation eine Textprobe über eine Callback-Funktion. Die Weboberfläche zeigt das live an.
+In the finished project this loop runs in a background thread (`trainer.py`). It reports the loss every 10 steps and a text sample at every evaluation through a callback function. The web interface shows this live.
 
-## Schritt 8: Text generieren
+## Step 8: Generating text
 
-Generiert wird autoregressiv: Das Modell sagt ein Byte voraus, wir hängen es an und rechnen erneut. Wichtig ist nur die Vorhersage der letzten Position. Ist der Text länger als 256 Bytes, schneiden wir vorne ab.
+Generation is autoregressive: the model predicts a byte, we append it and compute again. Only the prediction at the last position matters. If the text is longer than 256 bytes, we cut it off at the front.
 
-Wie das Byte aus der Verteilung gewählt wird, bestimmt den Charakter des Texts:
+How the byte is chosen from the distribution determines the character of the text:
 
-| Einstellung | Wirkung | Typischer Wert |
+| Setting | Effect | Typical value |
 | --- | --- | --- |
-| Temperatur | Teilt die Logits vor Softmax. Unter 1 schärfer und vorhersehbarer, über 1 flacher und wirrer. 0 = immer das wahrscheinlichste Byte. | 0,8 |
-| Top-k | Nur die k wahrscheinlichsten Bytes bleiben im Rennen. | 40 |
-| Top-p | Nur die kleinste Gruppe von Bytes, die zusammen p Wahrscheinlichkeit erreicht. | 0,95 |
+| Temperature | Divides the logits before softmax. Below 1 sharper and more predictable, above 1 flatter and more confused. 0 = always the most probable byte. | 0.8 |
+| Top-k | Only the k most probable bytes stay in the race. | 40 |
+| Top-p | Only the smallest group of bytes that together reach probability p. | 0.95 |
 
 ```python
 @torch.no_grad()
 def generate(model, prompt, max_new=200, temperature=0.8, top_k=40, top_p=0.95):
     model.eval()
     ids = encode(prompt) or [10]
-    pending = []                       # unvollständige UTF-8-Zeichen sammeln
+    pending = []                       # collect incomplete UTF-8 characters
     for _ in range(max_new):
         x = torch.tensor([ids[-model.cfg.block_size:]])
-        logits = model(x)[0][0, -1]    # nur die letzte Position
+        logits = model(x)[0][0, -1]    # only the last position
         if temperature <= 0:
             nxt = int(logits.argmax())
         else:
@@ -401,24 +401,24 @@ def generate(model, prompt, max_new=200, temperature=0.8, top_k=40, top_p=0.95):
             nxt = int(torch.multinomial(probs, 1))
         ids.append(nxt)
         pending.append(nxt)
-        try:                           # erst ausgeben, wenn das Zeichen komplett ist
+        try:                           # only output once the character is complete
             yield bytes(pending).decode("utf-8")
             pending = []
         except UnicodeDecodeError:
             pass
 ```
 
-Ein Byte-Modell erzeugt manchmal das erste Byte eines Umlauts, aber noch nicht das zweite. Deshalb sammelt `pending` Bytes, bis sie ein gültiges UTF-8-Zeichen ergeben. Als Generator (`yield`) lässt sich jedes Zeichen sofort an den Browser streamen.
+A byte model sometimes produces the first byte of an umlaut but not yet the second. That's why `pending` collects bytes until they form a valid UTF-8 character. As a generator (`yield`), every character can be streamed to the browser immediately.
 
-**Test:** Nach 2.000 Schritten setzt das Grundmodell „KING HENRY:\\nMy lords,“ mit Versen fort wie „Though man thy best reconded for the gold.“ Die Wörter stimmen meist, der Sinn noch nicht.
+**Test:** after 2,000 steps the base model continues "KING HENRY:\\nMy lords," with verses like "Though man thy best reconded for the gold." The words are mostly right, the meaning not yet.
 
-## Schritt 9: Ins Modell schauen
+## Step 9: Looking inside the model
 
-Für den Inspector gibt der Forward-Pass auf Wunsch einen „Trace“ zurück: Zwischenergebnisse, die beim normalen Rechnen sowieso entstehen. Drei davon sind besonders aufschlussreich.
+For the inspector, the forward pass returns a "trace" on request: intermediate results that arise during normal computation anyway. Three of them are especially revealing.
 
-- **Attention-Gewichte** pro Layer und Head: Worauf schaut das letzte Zeichen? Typisch ist ein Head, der fast nur das vorige Zeichen beachtet, und einer, der auf Leerzeichen oder Zeilenanfänge achtet.
-- **Logit-Lens:** Wir schicken den Zwischenstand nach jedem Block schon durch die Ausgabeschicht. So sieht man, ab welcher Schicht das Modell „weiß“, welches Byte kommt.
-- **Residual-Norm:** die Länge des Datenstrom-Vektors nach jeder Schicht. Sie zeigt, wie stark jeder Block eingreift.
+- **Attention weights** per layer and head: what is the last character looking at? Typically there is a head that pays attention almost only to the previous character, and one that watches spaces or line beginnings.
+- **Logit lens:** we send the intermediate state after each block through the output layer already. That shows from which layer on the model "knows" which byte is coming.
+- **Residual norm:** the length of the data stream vector after each layer. It shows how strongly each block intervenes.
 
 ```python
 def forward(self, idx, targets=None, trace=False):
@@ -441,38 +441,38 @@ def _lens(self, x, k=3):
     return [(int(i), float(v)) for v, i in zip(top.values, top.indices)]
 ```
 
-Beim Generieren schicken wir pro Zeichen nur das Nötigste an den Browser:
+When generating, we only send the bare minimum per character to the browser:
 
-- die letzte Zeile jeder Attention-Matrix, begrenzt auf die letzten 64 Positionen, also 4 × 4 × 64 Zahlen
-- die 12 wahrscheinlichsten Kandidaten und die Entropie (Unsicherheit)
-- die Logit-Lens je Schicht
+- the last row of every attention matrix, limited to the last 64 positions, i.e. 4 × 4 × 64 numbers
+- the 12 most probable candidates and the entropy (uncertainty)
+- the logit lens per layer
 
-Feste Texte analysiert der Inspector getrennt. Er lädt dann die volle Matrix eines Layers, höchstens 96 × 96 Werte pro Head, und färbt jedes Zeichen danach ein, wie gut das Modell es vorhergesehen hätte.
+The inspector analyses fixed texts separately. It then loads the full matrix of one layer, at most 96 × 96 values per head, and colours each character according to how well the model would have predicted it.
 
-## Schritt 10: Server und Weboberflächen
+## Step 10: Server and web interfaces
 
-FastAPI verbindet Modell und Browser über REST für einzelne Befehle und WebSockets für Datenströme. Die drei Oberflächen sind reines HTML und JavaScript ohne Build-Schritt.
+FastAPI connects model and browser via REST for individual commands and WebSockets for data streams. The three interfaces are plain HTML and JavaScript without a build step.
 
-| Weg | Zweck |
+| Path | Purpose |
 | --- | --- |
-| `WS /ws/chat` | Prompt und Einstellungen hin, generierte Zeichen einzeln zurück |
-| `WS /ws/trace` | Spiegelt jede Generierung mit allen Trace-Daten an alle offenen Inspector-Fenster |
-| `WS /ws/train` | Trainingsereignisse: Schritt, Loss, Evaluation, Textprobe, Ende |
-| `POST /api/analyze` | Volle Attention-Matrix eines Layers für einen festen Text |
-| `GET/POST /api/models`, `/api/models/activate` | Checkpoints auflisten und das aktive Modell wechseln |
-| `GET/POST/DELETE /api/corpus` | Trainingstexte hochladen und verwalten |
-| `POST /api/train/start`, `/stop` | Training starten oder stoppen (der Stand wird gespeichert) |
-| `POST /api/estimate` | Größe eines geplanten Modells berechnen |
+| `WS /ws/chat` | prompt and settings in, generated characters back one by one |
+| `WS /ws/trace` | mirrors every generation with all trace data to all open inspector windows |
+| `WS /ws/train` | training events: step, loss, evaluation, text sample, end |
+| `POST /api/analyze` | full attention matrix of one layer for a fixed text |
+| `GET/POST /api/models`, `/api/models/activate` | list checkpoints and switch the active model |
+| `GET/POST/DELETE /api/corpus` | upload and manage training texts |
+| `POST /api/train/start`, `/stop` | start or stop training (the state is saved) |
+| `POST /api/estimate` | calculate the size of a planned model |
 
-Die Schwierigkeit liegt im Zusammenspiel von Threads und `asyncio`. Generierung und Training laufen in normalen Threads, damit der Server nicht blockiert. Ihre Ergebnisse gelangen über `loop.call_soon_threadsafe` in die Warteschlangen der WebSocket-Verbindungen:
+The difficulty lies in the interplay of threads and `asyncio`. Generation and training run in ordinary threads so that the server doesn't block. Their results reach the queues of the WebSocket connections via `loop.call_soon_threadsafe`:
 
 ```python
 class Hub:
     def __init__(self):
         self.subs = {"trace": set(), "train": set()}
-        self.loop = None                     # beim Start gesetzt
+        self.loop = None                     # set at startup
 
-    def publish(self, channel, msg):         # aus jedem Thread aufrufbar
+    def publish(self, channel, msg):         # can be called from any thread
         for q in list(self.subs[channel]):
             self.loop.call_soon_threadsafe(q.put_nowait, msg)
 
@@ -487,9 +487,9 @@ class Hub:
             self.subs[channel].discard(q)
 ```
 
-Ein `threading.Lock` sorgt dafür, dass immer nur eine Generierung läuft. So bleibt im Inspector eindeutig, welche Anfrage gerade zu sehen ist. Ein Stopp-Endpunkt setzt ein `threading.Event`, das die Generierschleife bei jedem Zeichen prüft.
+A `threading.Lock` makes sure that only one generation runs at a time. So it stays clear in the inspector which request is being shown. A stop endpoint sets a `threading.Event` that the generation loop checks at every character.
 
-Im Browser kapselt eine kleine Funktion WebSockets mit automatischem Neuverbinden. Die Diagramme (Lernkurve, Attention-Matrix, Balken) werden direkt auf `<canvas>` gezeichnet, ohne Chart-Bibliothek.
+In the browser, a small function wraps WebSockets with automatic reconnection. The charts (learning curve, attention matrix, bars) are drawn directly on `<canvas>`, without a chart library.
 
 ```javascript
 function liveSocket(path, onMsg) {
@@ -497,25 +497,25 @@ function liveSocket(path, onMsg) {
   const open = () => {
     ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}${path}`);
     ws.onmessage = (e) => onMsg(JSON.parse(e.data));
-    ws.onclose = () => setTimeout(open, 1500);   // automatisch neu verbinden
+    ws.onclose = () => setTimeout(open, 1500);   // reconnect automatically
   };
   open();
   return { send: (o) => ws.readyState === 1 && ws.send(JSON.stringify(o)) };
 }
 ```
 
-Gestartet wird mit `cd backend && uvicorn app:app --port 8000` oder über Docker Compose. Die Seiten liegen dann unter `/`, `/inspector` und `/train`.
+Start it with `cd backend && uvicorn app:app --port 8000` or with Docker Compose. The pages are then at `/`, `/inspector` and `/train`.
 
-## Schritt 11: Weitertrainieren und Modell vergrößern
+## Step 11: Continuing training and enlarging the model
 
-Weitertrainieren (Fine-Tuning) heißt: einen gespeicherten Checkpoint laden und mit neuen Texten weiterlernen, meist mit kleinerer Lernrate (1e-3 statt 3e-3). Dank des Byte-Tokenizers funktioniert das mit jedem Text, auch wenn das Modell vorher nur Englisch kannte.
+Continuing training (fine-tuning) means: loading a saved checkpoint and learning on with new texts, usually with a smaller learning rate (1e-3 instead of 3e-3). Thanks to the byte tokenizer this works with any text, even if the model only knew English before.
 
-Größer als 5 MB wird ein Modell auf zwei Wegen, beide durch die Option „Größer als 5 MB erlauben“ (CLI: `--allow-large`) freigeschaltet:
+There are two ways to get a model larger than 5 MB, both unlocked by the option "Größer als 5 MB erlauben" (allow larger than 5 MB; CLI: `--allow-large`):
 
-1. **Neu von Null** mit größerer Architektur, zum Beispiel 8 Layer und Breite 256 (25,8 MB).
-2. **Ein trainiertes Modell vergrößern**, ohne Gelerntes zu verlieren: Layer anhängen und den Kontext verlängern.
+1. **New from scratch** with a larger architecture, for example 8 layers and width 256 (25.8 MB).
+2. **Enlarging a trained model** without losing what it has learned: append layers and extend the context.
 
-Der Trick beim Vergrößern: Neue Blöcke starten als Identität. Ihre beiden Ausgabe-Projektionen werden mit Nullen initialisiert, also addieren sie anfangs nichts zum Datenstrom. Das vergrößerte Modell liefert dadurch exakt dieselben Vorhersagen wie vorher (im Test: Abweichung 0,0) und nutzt die neue Kapazität erst beim Weiterlernen.
+The trick when enlarging: new blocks start as the identity. Their two output projections are initialised with zeros, so at first they add nothing to the data stream. The enlarged model therefore gives exactly the same predictions as before (in the test: deviation 0.0) and only uses the new capacity as it learns on.
 
 ```python
 def grow_model(old, add_layers=0, block_size=None):
@@ -527,11 +527,11 @@ def grow_model(old, add_layers=0, block_size=None):
     sd_new = new.state_dict()
     for k, v in old.state_dict().items():
         if k == "pos_emb.weight":
-            sd_new[k][: v.shape[0]] = v          # gelernte Positionen behalten
+            sd_new[k][: v.shape[0]] = v          # keep the learned positions
         elif sd_new[k].shape == v.shape:
             sd_new[k] = v.clone()
     new.load_state_dict(sd_new)
-    for blk in new.blocks[oc.n_layer:]:          # neue Blöcke = Identität
+    for blk in new.blocks[oc.n_layer:]:          # new blocks = identity
         for lin in (blk.attn.proj, blk.mlp[2]):
             nn.init.zeros_(lin.weight)
             nn.init.zeros_(lin.bias)
@@ -539,26 +539,26 @@ def grow_model(old, add_layers=0, block_size=None):
     return new
 ```
 
-Neue Kontextpositionen (zum Beispiel 257 bis 512) sind dagegen untrainiert. Der Loss steigt deshalb kurz an, bis das Modell gelernt hat, sie zu nutzen.
+New context positions (for example 257 to 512), on the other hand, are untrained. So the loss rises briefly until the model has learned to use them.
 
-Mehr Parameter brauchen mehr Text. Als Richtwert gilt etwa 20 Bytes Trainingstext pro Parameter: für das Grundmodell rund 17 MB, für 25 MB Modellgröße schon über 100 MB Text.
+More parameters need more text. As a guideline, about 20 bytes of training text per parameter: around 17 MB for the base model, and already more than 100 MB of text for a model size of 25 MB.
 
-## Erweiterung: dieselbe Architektur spielt Doom
+## Extension: the same architecture plays Doom
 
-Die Transformer-Blöcke aus Schritt 4 und 5 funktionieren auch mit Bildern. Man muss nur ändern, was ein Token ist und was das Modell ausgibt. Die Doom-Variante (mini·llm doom) hat so 638.092 Parameter (2,55 MB) und spielt Doom und Doom II über ViZDoom.
+The transformer blocks from steps 4 and 5 also work with images. You only have to change what a token is and what the model outputs. The Doom variant (mini·llm doom) has 638,092 parameters (2.55 MB) and plays Doom and Doom II via ViZDoom.
 
-Was sich gegenüber dem Text-Modell ändert:
+What changes compared with the text model:
 
-| Baustein | Text-Modell | Doom-Modell |
+| Building block | Text model | Doom model |
 | --- | --- | --- |
-| Token | ein Byte | eine 8 × 8-Kachel des Spielbilds (64 × 48 Pixel, RGB + Bewegungskanal) |
-| Embedding | Nachschlagetabelle | lineare Schicht: 256 Pixelwerte → 128 Werte |
-| Folge | bis zu 256 Bytes | CLS + Zustand (Gesundheit, Munition, letzte Aktion) + 48 Kacheln |
-| Maske | kausal | keine: jede Kachel sieht jede andere |
-| Ausgabe | 256 Byte-Wahrscheinlichkeiten pro Position | am CLS-Token: 11 Aktions-Wahrscheinlichkeiten + ein Value (wie gut ist die Lage) |
-| Lernen | Kreuzentropie gegen den echten Text | Reinforcement Learning (PPO) mit Belohnungen |
+| Token | one byte | an 8 × 8 tile of the game image (64 × 48 pixels, RGB + motion channel) |
+| Embedding | lookup table | linear layer: 256 pixel values → 128 values |
+| Sequence | up to 256 bytes | CLS + state (health, ammunition, last action) + 48 tiles |
+| Mask | causal | none: every tile sees every other |
+| Output | 256 byte probabilities per position | at the CLS token: 11 action probabilities + a value (how good the situation is) |
+| Learning | cross-entropy against the real text | reinforcement learning (PPO) with rewards |
 
-Das Bild wird mit einem `reshape` und `permute` in Kacheln zerlegt:
+The image is split into tiles with a `reshape` and `permute`:
 
 ```python
 def patchify(obs, p=8):            # obs: [B, 48, 64, 4]
@@ -567,50 +567,50 @@ def patchify(obs, p=8):            # obs: [B, 48, 64, 4]
     return x.reshape(B, (H // p) * (W // p), p * p * C)   # [B, 48, 256]
 ```
 
-Weil es keinen „richtigen“ Spielzug zum Vergleichen gibt, lernt das Modell aus Belohnungen. Gegner besiegt gibt +1, neues Kartenfeld +0,04, Level geschafft +5, Tod −1. **PPO** (Proximal Policy Optimization) läuft so ab:
+Because there is no "correct" move to compare with, the model learns from rewards. Defeating an enemy gives +1, a new map cell +0.04, completing a level +5, death −1. **PPO** (Proximal Policy Optimization) works like this:
 
-1. 256 Schritte spielen und für jeden Bild, Aktion, Wahrscheinlichkeit, Value und Belohnung merken.
-2. Mit GAE (Generalized Advantage Estimation) für jeden Schritt berechnen, ob er *besser oder schlechter als erwartet* lief (der Vorteil, Advantage).
-3. Vier Durchgänge über diese Daten: bessere Aktionen wahrscheinlicher machen, schlechtere unwahrscheinlicher. Die Änderung pro Durchgang ist auf ±20 % begrenzt („Clipping“), damit nichts kippt.
+1. Play 256 steps and remember image, action, probability, value and reward for each.
+2. Use GAE (Generalized Advantage Estimation) to compute for each step whether it went *better or worse than expected* (the advantage).
+3. Four passes over this data: make better actions more likely, worse ones less likely. The change per pass is limited to ±20 % ("clipping") so that nothing goes off the rails.
 
 ```python
-ratio = torch.exp(logp_neu - logp_alt)
+ratio = torch.exp(logp_new - logp_old)
 policy_loss = -torch.min(ratio * adv,
                          torch.clamp(ratio, 0.8, 1.2) * adv).mean()
 value_loss = F.mse_loss(value, returns)
-entropy = -(probs * logp_all).sum(-1).mean()        # Neugier belohnen
+entropy = -(probs * logp_all).sum(-1).mean()        # reward curiosity
 loss = policy_loss + 0.5 * value_loss - 0.01 * entropy
 ```
 
-Der Rest folgt demselben Muster wie beim Text-Modell: ein Lern-Thread, ein Hub für WebSockets und ein Dashboard mit Canvas-Grafiken. Als Trace dient hier die Attention des CLS-Tokens auf die 48 Kacheln. Sie wird als Bernstein-Overlay über das Spielbild gelegt.
+The rest follows the same pattern as the text model: a learning thread, a hub for WebSockets and a dashboard with canvas graphics. The trace here is the attention of the CLS token on the 48 tiles. It is laid over the game image as an amber overlay.
 
-Im Test lief die Schleife mit rund 100 Entscheidungen pro Sekunde auf 2 CPU-Kernen. Nach 12 Minuten (76.300 Schritte) stieg die Belohnung pro Episode im Schnitt von −1,19 auf −0,68, und das Modell erkundete rund 27 % mehr Kartenfelder.
+In the test the loop ran at around 100 decisions per second on 2 CPU cores. After 12 minutes (76,300 steps) the average reward per episode rose from −1.19 to −0.68, and the model explored about 27 % more map cells.
 
-## Fehlersuche und typische Werte
+## Troubleshooting and typical values
 
-Die häufigsten Probleme zeigen sich am Loss-Verlauf. Diese Werte galten beim Grundmodell (4 Layer, Breite 128, Tiny Shakespeare):
+The most common problems show in the course of the loss. These values applied to the base model (4 layers, width 128, Tiny Shakespeare):
 
-| Loss | Was das Modell kann |
+| Loss | What the model can do |
 | --- | --- |
-| 5,55 | nichts, reines Raten (ln 256) |
-| \~2,5 | häufige Buchstaben, Leerzeichen, Zeilenumbrüche |
-| \~2,0 | kurze Wortformen, Namen in Großbuchstaben mit Doppelpunkt |
-| \~1,5 | meist echte Wörter, erkennbarer Stil, kaum Sinn |
+| 5.55 | nothing, pure guessing (ln 256) |
+| \~2.5 | frequent letters, spaces, line breaks |
+| \~2.0 | short word forms, names in capitals with a colon |
+| \~1.5 | mostly real words, recognisable style, hardly any meaning |
 
-| Symptom | Wahrscheinliche Ursache | Abhilfe |
+| Symptom | Likely cause | Remedy |
 | --- | --- | --- |
-| Loss fällt sofort auf fast 0 | Maske fehlt, das Modell sieht das Ziel | `is_causal=True` bzw. die Dreiecksmaske prüfen |
-| Loss bleibt bei 5,5 | Lernrate 0, falsche Ziele oder Gradienten fehlen | `y` gegenüber `x` um 1 verschoben? `loss.backward()` vor `opt.step()`? |
-| Loss springt auf NaN | Lernrate zu hoch | Lernrate halbieren, Warmup und Gradient-Clipping prüfen |
-| Kontroll-Loss steigt, Trainings-Loss fällt | Overfitting, zu wenig Text für die Modellgröße | mehr Text, weniger Schritte oder mehr Dropout |
-| Ausgabe voller �-Zeichen | unvollständige UTF-8-Folgen ausgegeben | Bytes sammeln, bis sie dekodierbar sind (Schritt 8) |
-| Text wiederholt sich endlos | Temperatur zu niedrig | Temperatur 0,7–1,0 oder Top-p nutzen |
-| Ladefehler „unexpected key head.weight“ | geteilte Matrix gespeichert und geladen | `head.weight` beim Speichern weglassen, nach dem Laden neu verknüpfen |
+| Loss immediately drops to almost 0 | mask missing, the model sees the target | check `is_causal=True` or the triangular mask |
+| Loss stays at 5.5 | learning rate 0, wrong targets or missing gradients | is `y` shifted by 1 relative to `x`? `loss.backward()` before `opt.step()`? |
+| Loss jumps to NaN | learning rate too high | halve the learning rate, check warmup and gradient clipping |
+| Validation loss rises, training loss falls | overfitting, too little text for the model size | more text, fewer steps or more dropout |
+| Output full of � characters | incomplete UTF-8 sequences printed | collect bytes until they can be decoded (step 8) |
+| Text repeats endlessly | temperature too low | use temperature 0.7–1.0 or top-p |
+| Loading error "unexpected key head.weight" | shared matrix saved and loaded | leave out `head.weight` when saving, link it again after loading |
 
-Nächste Schritte, wenn das Grundmodell läuft:
+Next steps once the base model works:
 
-- **Byte-Pair-Encoding** statt Bytes: mehr Text pro Kontextfenster, aber ein größeres Embedding.
-- **KV-Cache** beim Generieren: Keys und Values früherer Positionen speichern statt jedes Mal neu zu rechnen.
-- **Rotary Position Embeddings (RoPE)** statt gelernter Positionen, damit längere Kontexte ohne Nachtraining funktionieren.
-- **Instruction-Tuning** auf Frage-Antwort-Paaren, damit sich der Chat wie ein Assistent anfühlt.
-- **float16 oder int8** für die Checkpoints: halbiert oder viertelt die Dateigröße bei kaum schlechterer Qualität.
+- **Byte-pair encoding** instead of bytes: more text per context window, but a larger embedding.
+- **KV cache** when generating: store keys and values of earlier positions instead of recomputing them every time.
+- **Rotary position embeddings (RoPE)** instead of learned positions, so that longer contexts work without further training.
+- **Instruction tuning** on question–answer pairs, so that the chat feels like an assistant.
+- **float16 or int8** for the checkpoints: halves or quarters the file size with hardly any loss of quality.

@@ -1,5 +1,3 @@
-**English** · [Deutsch](README.de.md)
-
 # mini·llm doom
 
 A variant of the mini·llm that **plays Doom and Doom II and learns while doing so**.
