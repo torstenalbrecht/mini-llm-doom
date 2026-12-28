@@ -1,6 +1,18 @@
 services:
+  # Runs briefly before every start: the app runs as user 1000 and must be able to save its states
+  volumes:
+    image: busybox:1.37
+    command: chown -R 1000:1000 /checkpoints
+    network_mode: none
+    volumes:
+      - ./checkpoints:/checkpoints
+    restart: "no"
+
   mini-llm-doom:
     build: .
+    depends_on:
+      volumes:
+        condition: service_completed_successfully
     container_name: mini-llm-doom
     ports:
       - "8000:8000"

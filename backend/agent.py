@@ -87,7 +87,8 @@ class Agent:
             if f.endswith(".pt"):
                 p = os.path.join(self.ckpt_dir, f)
                 try:
-                    meta = torch.load(p, map_location="cpu", weights_only=False)["meta"]
+                    # nosemgrep: pickles-in-pytorch -- weights_only: no code from the file is run
+                    meta = torch.load(p, map_location="cpu", weights_only=True)["meta"]
                 except Exception:  # noqa: BLE001
                     meta = {}
                 out.append({"name": f[:-3], "bytes": os.path.getsize(p), **meta})
@@ -118,13 +119,16 @@ class Agent:
                     "episodes": self.stats["episodes"], "updates": self.stats["updates"],
                     "best_return": self.stats["best_return"], "game": self.env.game,
                     "map": self.env.map, "params": self.model.num_params()}
+            # nosemgrep: pickles-in-pytorch -- only tensors and plain values
             torch.save({"cfg": self.cfg.to_dict(), "model": self.model.state_dict(),
                         "opt": self.opt.state_dict(), "stats": self.stats, "meta": meta},
                        os.path.join(self.ckpt_dir, safe + ".pt"))
             return {"name": safe, **meta}
         if name == "load":
             p = os.path.join(self.ckpt_dir, os.path.basename(kw["name"]) + ".pt")
-            ck = torch.load(p, map_location="cpu", weights_only=False)
+            # weights_only: PyTorch loads tensors and plain values and runs no code from the file
+            # nosemgrep: pickles-in-pytorch
+            ck = torch.load(p, map_location="cpu", weights_only=True)
             self._new_model(DoomConfig(**ck["cfg"]))
             self.model.load_state_dict(ck["model"])
             self.opt.load_state_dict(ck["opt"])

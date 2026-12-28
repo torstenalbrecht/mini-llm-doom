@@ -21,6 +21,9 @@ docker compose up -d --build      # or: podman compose up -d --build
 # → http://localhost:8000
 ```
 
+In the container the app runs as user 1000, not as root. A small helper service
+in `compose.yaml` gives it the `checkpoints/` folder before each start.
+
 Locally without a container:
 
 ```bash
@@ -34,7 +37,8 @@ cd backend && uvicorn app:app --port 8000
 ViZDoom ships **Freedoom 1 and 2** (free replacement game data with the same
 map names). If you own Doom/Doom II, put `doom.wad` or `doom2.wad` into the
 `wads/` folder and the originals are used automatically. The top of the
-dashboard shows which file is currently running.
+dashboard shows which file is currently running. In the container the file must be
+readable for everyone (`chmod a+r wads/*.wad`).
 
 ## The dashboard
 
@@ -113,6 +117,9 @@ frontend/     dashboard (plain HTML/JS)
 checkpoints/  saved states
 wads/         optional: doom.wad, doom2.wad
 ```
+
+Saved states from other people can't run code: they are loaded with
+`weights_only=True`, which needs PyTorch 2.6 or newer.
 
 Note: the dashboard has no login. Only make it publicly reachable behind
 a login (e.g. Keycloak via a reverse proxy).
